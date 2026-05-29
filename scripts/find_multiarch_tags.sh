@@ -27,8 +27,13 @@ get_tag_type() {
 
   case "$media_type" in
     application/vnd.docker.distribution.manifest.list.v2+json|application/vnd.oci.image.index.v1+json)
+      if ! jq -e '.manifests | type == "array"' >/dev/null <<<"$raw"; then
+        echo "unknown"
+        return
+      fi
+
       local archs
-      archs="$(jq -r '.manifests[]?.platform.architecture // empty' <<<"$raw" | sort -u)"
+      archs="$(jq -r '.manifests[].platform.architecture // empty' <<<"$raw" | sort -u)"
       if grep -qx 'amd64' <<<"$archs" && grep -qx 'arm64' <<<"$archs"; then
         echo "both"
       elif grep -qx 'amd64' <<<"$archs"; then
@@ -53,10 +58,15 @@ get_tag_type() {
 
 echo "Scanning tags for ${IMAGE} (newest to oldest by version sort)..." >&2
 
-mapfile -t tags < <(skopeo list-tags "docker://${IMAGE}" | jq -r '.Tags[]' | grep -E '^[0-9]' | sort -Vr)
+if ! tags_json="$(skopeo list-tags "docker://${IMAGE}" 2>/dev/null)"; then
+  echo "Error: failed to list tags for ${IMAGE}" >&2
+  exit 1
+fi
+
+mapfile -t tags < <(jq -r '.Tags[] | select(test("^[0-9]"))' <<<"$tags_json" | sort -Vr)
 
 if [[ ${#tags[@]} -eq 0 ]]; then
-  echo "No tags found for ${IMAGE}" >&2
+  echo "No version-like tags found for ${IMAGE}" >&2
   exit 1
 fi
 
